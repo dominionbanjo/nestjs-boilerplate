@@ -17,6 +17,7 @@ const SECRET_KEY = /password|secret|token|authorization|api[_-]?key/i;
 
 /** Redact obvious secrets from an audit snapshot (shallow, best effort). */
 export function redact(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
   if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map(redact);
   const out: Record<string, unknown> = {};

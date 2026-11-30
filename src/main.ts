@@ -1,3 +1,7 @@
+// Loaded BEFORE anything reads process.env: the AUTO_MIGRATE check below runs
+// before Nest's ConfigModule initialises, so without this a `.env`-only
+// AUTO_MIGRATE would be invisible.
+import 'dotenv/config';
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';

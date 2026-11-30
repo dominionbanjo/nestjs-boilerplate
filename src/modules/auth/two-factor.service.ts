@@ -20,6 +20,8 @@ function base32Encode(buffer: Buffer): string {
       output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
       bits -= 5;
     }
+    // Drop already-emitted bits, or `value` overflows 32 bits on long inputs.
+    value &= (1 << bits) - 1;
   }
   if (bits > 0) output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
   return output;
