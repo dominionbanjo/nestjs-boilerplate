@@ -1,0 +1,374 @@
+// NestJS Boilerplate data model.
+// Prisma is the single source of truth for the database; run `npm run prisma:generate`
+// after every change. Keep service code honest: migrations are committed, never edited.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Provider {
+  email
+  google
+}
+
+enum CompanyRole {
+  owner
+  admin
+  member
+  viewer
+}
+
+enum ProjectRole {
+  owner
+  manager
+  member
+  viewer
+}
+
+enum TaskStatus {
+  open
+  in_progress
+  in_review
+  resolved
+  closed
+}
+
+enum TaskPriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum InvitationStatus {
+  pending
+  accepted
+  revoked
+  expired
+}
+
+enum AssetStatus {
+  pending
+  active
+  deleted
+}
+
+enum AssetDeliveryType {
+  upload
+  authenticated
+  private
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(uuid())
+  name          String
+  email         String    @unique
+  /// scrypt hash (`scrypt$N$r$p$salt$hash`). Null for OAuth-only accounts.
+  passwordHash  String?
+  provider      Provider  @default(email)
+  avatarUrl     String?
+  emailVerifiedAt DateTime?
+  isSuperAdmin  Boolean   @default(false)
+  /// Personal storage plan: free | pro.
+  plan          String    @default("free")
+  /// Bumped by "logout everywhere" and password reset; older tokens are refused.
+  tokenVersion  Int       @default(0)
+  twoFactorEnabled Boolean @default(false)
+  twoFactorSecret  String?
+  suspendedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions            Session[]
+  memberships         Membership[]
+  ownedCompanies      Company[]          @relation("CompanyOwner")
+  projectsCreated     Project[]          @relation("ProjectCreator")
+  projectMemberships  ProjectMember[]
+  invitationsSent     Invitation[]       @relation("InvitationSender")
+  invitationsAccepted Invitation[]       @relation("InvitationAcceptor")
+  tasksAssigned       Task[]             @relation("TaskAssignee")
+  tasksCreated        Task[]             @relation("TaskCreator")
+  assetsOwned         Asset[]            @relation("AssetOwner")
+  assetsUploaded      Asset[]            @relation("AssetUploader")
+  auditLogs           AuditLog[]         @relation("AuditActor")
+
+  @@map("users")
+}
+
+/// One device session per refresh-token family.
+model Session {
+  id           String    @id @default(uuid())
+  userId       String
+  familyId     String    @unique
+  deviceType   String?
+  browser      String?
+  os           String?
+  deviceName   String?
+  ipAddress    String?
+  lastActiveAt DateTime  @default(now())
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+  revokedAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// Logout blacklist: `jti` revokes one token, `family` revokes a whole device.
+model RevokedToken {
+  id        String   @id @default(uuid())
+  kind      String
+  value     String   @unique
+  userId    String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("revoked_tokens")
+}
+
+/// Idempotent refresh rotation: a replayed refresh jti returns the same pair.
+model RefreshRotation {
+  id               String   @id @default(uuid())
+  oldJti           String   @unique
+  userId           String
+  newFam           String
+  newAccessToken   String
+  newRefreshToken  String
+  refreshExpiresAt DateTime
+  graceUntil       DateTime
+  createdAt        DateTime @default(now())
+
+  @@index([graceUntil])
+  @@index([refreshExpiresAt])
+  @@index([userId])
+  @@map("refresh_rotations")
+}
+
+// ---------------------------------------------------------------------------
+// Workspaces
+// ---------------------------------------------------------------------------
+
+model Company {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  ownerId   String
+  plan      String   @default("free")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner       User           @relation("CompanyOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  memberships Membership[]
+  projects    Project[]
+  invitations Invitation[]
+  assets      Asset[]
+  auditLogs   AuditLog[]
+
+  @@index([ownerId])
+  @@map("companies")
+}
+
+model Membership {
+  id        String      @id @default(uuid())
+  userId    String
+  companyId String
+  role      CompanyRole @default(member)
+  joinedAt  DateTime    @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+  @@index([companyId])
+  @@map("memberships")
+}
+
+model Invitation {
+  id          String           @id @default(uuid())
+  email       String
+  companyId   String?
+  projectId   String?
+  /// Company role or project role, validated against the invitation scope.
+  role        String
+  /// SHA-256 of the single-use token; the raw token exists only in the email.
+  tokenHash   String           @unique
+  status      InvitationStatus @default(pending)
+  expiresAt   DateTime
+  invitedById String?
+  acceptedById String?
+  acceptedAt  DateTime?
+  createdAt   DateTime         @default(now())
+
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invitedBy User?    @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: SetNull)
+  acceptedBy User?   @relation("InvitationAcceptor", fields: [acceptedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, status])
+  @@index([projectId, status])
+  @@index([email])
+  @@index([expiresAt])
+  @@map("invitations")
+}
+
+// ---------------------------------------------------------------------------
+// Projects & tasks
+// ---------------------------------------------------------------------------
+
+model Project {
+  id          String    @id @default(uuid())
+  name        String
+  key         String?
+  description String?
+  /// Null = personal project, owned by `createdBy`.
+  companyId   String?
+  createdBy   String?
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company   Company?        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  creator   User?           @relation("ProjectCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  members   ProjectMember[]
+  tasks     Task[]
+  invitations Invitation[]
+  auditLogs AuditLog[]
+
+  @@index([companyId])
+  @@index([createdBy])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id        String      @id @default(uuid())
+  projectId String
+  userId    String
+  role      ProjectRole @default(member)
+  createdAt DateTime    @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+  @@map("project_members")
+}
+
+model Task {
+  id          String       @id @default(uuid())
+  projectId   String
+  title       String
+  description String?
+  status      TaskStatus   @default(open)
+  priority    TaskPriority @default(medium)
+  assigneeId  String?
+  createdBy   String?
+  dueDate     DateTime?
+  resolvedAt  DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  project  Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignee User?   @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  creator  User?   @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+  @@index([projectId, priority])
+  @@index([assigneeId])
+  @@index([createdAt])
+  @@map("tasks")
+}
+
+// ---------------------------------------------------------------------------
+// Uploads (Cloudinary registry)
+// ---------------------------------------------------------------------------
+
+model Asset {
+  id              String             @id @default(uuid())
+  /// Logical kind: avatar | document | attachment | chat | other.
+  kind            String
+  /// Stable derived URL (a pure function of `publicId`), never client-supplied.
+  ref             String             @unique
+  provider        String             @default("cloudinary")
+  /// Cloudinary public id, minted by the server from the asset id.
+  publicId        String?
+  /// image | video | raw
+  resourceType    String?
+  deliveryType    AssetDeliveryType?
+  originalName    String?
+  mime            String?
+  /// Declared at reserve time, corrected by the Admin API on link.
+  sizeBytes       Int?
+  companyId       String?
+  ownerUserId     String?
+  uploadedById    String?
+  /// Owner binding: e.g. refType="task", refId=<taskId>.
+  refType         String?
+  refId           String?
+  status          AssetStatus        @default(pending)
+  expiresAt       DateTime?
+  verifiedAt      DateTime?
+  deletedAt       DateTime?
+  cleanedAt       DateTime?
+  cleanupAttempts Int                @default(0)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  company  Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  owner    User?    @relation("AssetOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  uploader User?    @relation("AssetUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, status])
+  @@index([ownerUserId, status])
+  @@index([refType, refId])
+  @@index([status, expiresAt])
+  @@index([status, cleanedAt])
+  @@map("assets")
+}
+
+// ---------------------------------------------------------------------------
+// Audit trail
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  companyId  String?
+  projectId  String?
+  actorId    String?
+  entityType String
+  entityId   String
+  action     String
+  before     Json?
+  after      Json?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  actor   User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt(sort: Desc)])
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([actorId, createdAt(sort: Desc)])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
