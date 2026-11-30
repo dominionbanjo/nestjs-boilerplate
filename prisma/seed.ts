@@ -63,28 +63,6 @@ async function main() {
     update: { role: 'manager' },
   });
 
-  const taskCount = await prisma.task.count({ where: { projectId: project.id } });
-  if (taskCount === 0) {
-    await prisma.task.createMany({
-      data: [
-        {
-          projectId: project.id,
-          title: 'Try the API',
-          description: 'Sign in, create a task and post a comment.',
-          priority: 'high',
-          createdBy: user.id,
-        },
-        {
-          projectId: project.id,
-          title: 'Upload a file',
-          description: 'Reserve, upload to Cloudinary and link the asset.',
-          priority: 'medium',
-          createdBy: user.id,
-        },
-      ],
-    });
-  }
-
   const personalProject = await prisma.project.findFirst({
     where: { companyId: null, createdBy: user.id, name: 'My Personal Space' },
   });

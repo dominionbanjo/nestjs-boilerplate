@@ -49,7 +49,6 @@ export async function assertProjectAccess(
   let role: ProjectRole;
   let companyRole: CompanyRole | null = null;
   let elevated = false;
-  let moderator = false;
 
   if (project.companyId) {
     const membership = await prisma.membership.findUnique({
@@ -66,7 +65,6 @@ export async function assertProjectAccess(
     const companyOwner = membership.role === 'owner' || membership.role === 'admin';
     role = member?.role ?? (membership.role === 'viewer' ? 'viewer' : 'member');
     elevated = companyOwner || role === 'owner' || role === 'manager';
-    moderator = companyOwner || role === 'owner';
   } else {
     const isCreator = project.createdBy === userId;
     if (!isCreator && !member) {
@@ -77,7 +75,6 @@ export async function assertProjectAccess(
     }
     role = isCreator ? 'owner' : (member?.role ?? 'member');
     elevated = role === 'owner' || role === 'manager';
-    moderator = role === 'owner';
   }
 
   if (ROLE_RANK[role] < ROLE_RANK[minRole]) {
@@ -93,13 +90,9 @@ export async function assertProjectAccess(
     role,
     companyRole,
     elevated,
-    moderator,
     permissions: PROJECT_ROLE_PERMISSIONS[role] ?? new Set(),
   };
 }
 
 /** owner | manager | company owner/admin. */
 export const isElevated = (access: ProjectAccess): boolean => access.elevated;
-
-/** owner or company owner/admin (can moderate other people's content). */
-export const isModerator = (access: ProjectAccess): boolean => access.moderator;

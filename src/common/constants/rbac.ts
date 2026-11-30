@@ -1,7 +1,7 @@
 import type { CompanyRole, ProjectRole } from '@prisma/client';
 
 /**
- * RBAC foundation, mirroring the TeamShare backend's permission model.
+ * RBAC foundation.
  *
  * A permission is `${entity}.${action}` where `action` is one of the CRUDL
  * verbs. Anything that is not CRUDL (a reveal, a connect, an audit read) is a
@@ -24,7 +24,6 @@ export const ENTITIES = [
   'invitation',
   'project',
   'project_member',
-  'task',
   'asset',
 ] as const;
 export type Entity = (typeof ENTITIES)[number];
@@ -81,11 +80,6 @@ export const COMPANY_ROLE_PERMISSIONS: Record<CompanyRole, ReadonlySet<AnyPermis
     permission('project', 'update'),
     permission('project_member', 'read'),
     permission('project_member', 'list'),
-    permission('task', 'create'),
-    permission('task', 'read'),
-    permission('task', 'list'),
-    permission('task', 'update'),
-    permission('task', 'delete'),
     permission('asset', 'create'),
     permission('asset', 'read'),
     permission('asset', 'list'),
@@ -103,8 +97,6 @@ export const COMPANY_ROLE_PERMISSIONS: Record<CompanyRole, ReadonlySet<AnyPermis
     permission('project', 'list'),
     permission('project_member', 'read'),
     permission('project_member', 'list'),
-    permission('task', 'read'),
-    permission('task', 'list'),
     permission('asset', 'read'),
     permission('asset', 'list'),
   ]),
@@ -118,10 +110,6 @@ const PROJECT_MEMBER_PERMISSIONS: ReadonlySet<AnyPermission> = new Set<AnyPermis
   permission('project_member', 'list'),
   permission('invitation', 'read'),
   permission('invitation', 'list'),
-  permission('task', 'create'),
-  permission('task', 'read'),
-  permission('task', 'list'),
-  permission('task', 'update'),
   permission('asset', 'create'),
   permission('asset', 'read'),
   permission('asset', 'list'),
@@ -146,7 +134,6 @@ export const PROJECT_ROLE_PERMISSIONS: Record<ProjectRole, ReadonlySet<AnyPermis
     permission('invitation', 'create'),
     'invitation.resend',
     'invitation.revoke',
-    permission('task', 'delete'),
     permission('asset', 'update'),
     permission('asset', 'delete'),
   ]),
@@ -158,8 +145,6 @@ export const PROJECT_ROLE_PERMISSIONS: Record<ProjectRole, ReadonlySet<AnyPermis
     permission('project_member', 'list'),
     permission('invitation', 'read'),
     permission('invitation', 'list'),
-    permission('task', 'read'),
-    permission('task', 'list'),
     permission('asset', 'read'),
     permission('asset', 'list'),
   ]),

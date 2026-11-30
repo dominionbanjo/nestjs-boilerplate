@@ -14,19 +14,21 @@ describe('RBAC matrix', () => {
     }
   });
 
-  it('prevents a company viewer from creating tasks', () => {
-    expect(COMPANY_ROLE_PERMISSIONS.viewer.has('task.create')).toBe(false);
-    expect(COMPANY_ROLE_PERMISSIONS.viewer.has('task.read')).toBe(true);
-    expect(can(['viewer'], 'task.create')).toBe(false);
+  it('prevents a company viewer from creating projects or uploads', () => {
+    expect(COMPANY_ROLE_PERMISSIONS.viewer.has('project.create')).toBe(false);
+    expect(COMPANY_ROLE_PERMISSIONS.viewer.has('asset.create')).toBe(false);
+    expect(COMPANY_ROLE_PERMISSIONS.viewer.has('project.read')).toBe(true);
+    expect(can(['viewer'], 'asset.create')).toBe(false);
   });
 
-  it('allows a company member to work tasks but not manage the company', () => {
-    expect(COMPANY_ROLE_PERMISSIONS.member.has('task.update')).toBe(true);
+  it('allows a company member to work on projects but not manage the company', () => {
+    expect(COMPANY_ROLE_PERMISSIONS.member.has('project.update')).toBe(true);
+    expect(COMPANY_ROLE_PERMISSIONS.member.has('asset.create')).toBe(true);
     expect(COMPANY_ROLE_PERMISSIONS.member.has('company.manage')).toBe(false);
     expect(COMPANY_ROLE_PERMISSIONS.member.has('company.delete')).toBe(false);
   });
 
-  it('lets a project manager manage the project but not reveal secrets', () => {
+  it('lets a project manager manage the project, not a plain member', () => {
     expect(PROJECT_ROLE_PERMISSIONS.manager.has('project.update')).toBe(true);
     expect(PROJECT_ROLE_PERMISSIONS.manager.has('project_member.create')).toBe(true);
     expect(PROJECT_ROLE_PERMISSIONS.member.has('project.update')).toBe(false);
@@ -41,6 +43,6 @@ describe('RBAC matrix', () => {
   it('recognises roles from both axes in can()', () => {
     expect(can(['manager'], 'project.update')).toBe(true);
     expect(can(['admin'], 'company.update')).toBe(true);
-    expect(can(['nonsense'], 'task.read')).toBe(false);
+    expect(can(['nonsense'], 'asset.read')).toBe(false);
   });
 });

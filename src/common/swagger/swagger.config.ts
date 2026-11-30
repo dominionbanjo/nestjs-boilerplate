@@ -33,7 +33,6 @@ export function buildSwaggerConfig(): Omit<OpenAPIObject, 'paths'> {
     .addTag('Companies')
     .addTag('Invitations')
     .addTag('Projects')
-    .addTag('Tasks')
     .addTag('Media')
     .addTag('Audit')
     .addTag('Health')

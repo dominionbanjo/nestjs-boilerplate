@@ -107,7 +107,7 @@ export class CompaniesController {
 
   @ApiOperation({
     summary: 'Delete a company',
-    description: 'Owner only. Cascades to memberships, projects, tasks, invitations and assets.',
+    description: 'Owner only. Cascades to memberships, projects, invitations and assets.',
   })
   @ApiParam({ name: 'companyId', required: true, format: 'uuid' })
   @ApiOkResponse({

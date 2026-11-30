@@ -69,7 +69,7 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 
-  // Render/SIGTERM runs OnModuleDestroy, so Prisma disconnects instead of the
+  // SIGTERM runs OnModuleDestroy, so Prisma disconnects instead of the container
   // container being SIGKILLed with its pool still open.
   app.enableShutdownHooks();
 
@@ -81,7 +81,7 @@ async function bootstrap(): Promise<void> {
     .filter(Boolean);
   app.enableCors({ origin: origins, credentials: true });
 
-  // 2 MB JSON bodies (the default 100 KB cannot carry a rich task description).
+  // 2 MB JSON bodies (the default 100 KB cannot carry a rich text description).
   app.useBodyParser('json', { limit: '2mb' });
   app.useBodyParser('urlencoded', { limit: '2mb', extended: true });
 

@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { Asset } from '@prisma/client';
-import type { DeliveryType, ResourceType } from '../../common/cloudinary/cloudinary.service';
-import { CloudinaryService } from '../../common/cloudinary/cloudinary.service';
+import { StorageService } from '../../common/storage/storage.service';
+import type { DeliveryType, ResourceType } from '../../common/storage/storage.types';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
 const BATCH = 100;
@@ -20,7 +20,7 @@ export class MediaCleanupSweeper {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly cloudinary: CloudinaryService,
+    private readonly storage: StorageService,
   ) {}
 
   @Cron('0 */15 * * * *')
@@ -82,10 +82,13 @@ export class MediaCleanupSweeper {
   /** Returns whether the bytes are confirmed gone (no identity counts as gone). */
   private async destroy(asset: Asset): Promise<boolean> {
     if (!asset.publicId || !asset.resourceType || !asset.deliveryType) return true;
-    return this.cloudinary.destroyByPublicId({
-      publicId: asset.publicId,
-      resourceType: asset.resourceType as ResourceType,
-      deliveryType: asset.deliveryType as DeliveryType,
-    });
+    return this.storage.destroy(
+      {
+        publicId: asset.publicId,
+        resourceType: asset.resourceType as ResourceType,
+        deliveryType: asset.deliveryType as DeliveryType,
+      },
+      asset.provider === 's3' || asset.provider === 'cloudinary' ? asset.provider : undefined,
+    );
   }
 }

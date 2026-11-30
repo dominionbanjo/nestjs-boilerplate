@@ -1,4 +1,4 @@
-import { extensionOf, storagePublicId } from './media.service';
+import { extensionOf, storagePublicId } from './media.identity';
 
 describe('asset identity', () => {
   it('is a pure function of asset id + resource type + extension', () => {

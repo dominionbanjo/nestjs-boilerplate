@@ -12,6 +12,7 @@ import { HealthModule } from './common/health/health.module';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { RequestLoggingInterceptor } from './common/logging/request-logging.interceptor';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { StorageModule } from './common/storage/storage.module';
 import { StorageQuotaModule } from './common/storage/storage-quota.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -19,7 +20,6 @@ import { CompaniesModule } from './modules/companies/companies.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
 import { MediaModule } from './modules/media/media.module';
 import { ProjectsModule } from './modules/projects/projects.module';
-import { TasksModule } from './modules/tasks/tasks.module';
 import { UsersModule } from './modules/users/users.module';
 
 @Module({
@@ -30,13 +30,13 @@ import { UsersModule } from './modules/users/users.module';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
     ScheduleModule.forRoot(),
     PrismaModule,
+    StorageModule,
     StorageQuotaModule,
     AuthModule,
     UsersModule,
     CompaniesModule,
     InvitationsModule,
     ProjectsModule,
-    TasksModule,
     MediaModule,
     AuditModule,
     HealthModule,

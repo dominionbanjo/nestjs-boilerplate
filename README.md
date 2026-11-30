@@ -4,7 +4,7 @@ A production-shaped **NestJS 11 + Prisma 6** API starter. Authentication, author
 
 ```
 NestJS 11 · Prisma 6 · PostgreSQL · zod · JWT (refresh rotation) · TOTP 2FA
-RBAC (company + project) · invitations · Cloudinary uploads + quotas · Brevo mail
+RBAC (company + project) · invitations · Cloudinary/S3 uploads + quotas · Brevo mail
 Swagger · audit trail · health probes · Docker
 ```
 
@@ -17,8 +17,8 @@ Swagger · audit trail · health probes · Docker
 | **Auth** | Register, login, refresh with **idempotent rotation**, logout (this device), logout everywhere, password reset, password change, email verification, TOTP **2FA** setup/enable/disable/login, session list + revoke |
 | **Authorization** | Company roles (`owner/admin/member/viewer`) and project roles (`owner/manager/member/viewer`), `entity.action` permissions, `@Permissions()`/`@Roles()` guards, service-level project access |
 | **Workspaces** | Personal projects and company workspaces, memberships, invitations (hashed single-use tokens, 7-day expiry), role changes, offboarding that also clears project access |
-| **Projects & tasks** | Project CRUD + members, task CRUD with a validated status lifecycle (`INVALID_TRANSITION`), priorities, assignees, due dates, filtering/search/sort/pagination |
-| **Uploads** | Signed **direct-to-Cloudinary** uploads (the API never buffers the file), private delivery by default, server-minted identity, Admin-API verification, signed read URLs, per-workspace storage quotas, cleanup sweeper |
+| **Projects** | Project CRUD, project members, archived projects, filtering/search/sort/pagination |
+| **Uploads** | Signed **direct uploads** to **Cloudinary or S3** (the API never buffers the file), private delivery by default, server-minted identity, provider-side verification, signed read URLs, per-workspace storage quotas, cleanup sweeper |
 | **Mail** | Brevo REST adapter; logs instead of sending when unconfigured. Verification, reset, invitation and welcome templates |
 | **Audit** | Best-effort `AuditLog` rows with secret redaction, company trail endpoint |
 | **Ops** | Response envelope, error envelope with stable UPPER_SNAKE codes, request ids, request logging, slow-query logging, throttling, helmet, CORS, health/live/ready, Swagger UI, Dockerfile + compose |
@@ -57,7 +57,7 @@ Open:
 | --- | --- |
 | `admin@example.com` | `Admin123!` |
 
-The seed creates a personal project, the **Acme Inc** company (you are owner) and a demo project with two tasks. Override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`.
+The seed creates a personal project, the **Acme Inc** company (you are owner) and a demo company project. Override with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`.
 
 `npm run db:setup` is safe to re-run: the seed upserts.
 
@@ -87,13 +87,13 @@ The seed creates a personal project, the **Acme Inc** company (you are owner) an
 prisma/
   schema.prisma              # single source of truth for the database
   migrations/                # committed initial migration
-  seed.ts                    # demo owner + company + projects + tasks
+  seed.ts                    # demo owner + company + projects
 src/
   main.ts                    # bootstrap: CORS, helmet, body limits, Swagger
   app.module.ts              # global guards, filter, interceptors, modules
   app.controller.ts          # GET / (service index)
   common/
-    cloudinary/              # signing, tri-state lookup, destroy, URL helpers
+    cloudinary/              # Cloudinary signing, lookup, destroy, URL helpers
     constants/               # enums (from Prisma $Enums), RBAC matrix
     crypto/                  # scrypt password hashing (no native deps)
     decorators/              # @Public, @Permissions, @Roles, @CurrentUser, @RawText
@@ -107,7 +107,7 @@ src/
     permissions/             # authoritative permission resolution
     pipes/                   # ZodValidationPipe
     prisma/                  # PrismaService + global module
-    storage/                 # per-workspace storage quota
+    storage/                 # Cloudinary + S3 drivers, provider switch, quota
     swagger/                 # envelope/error schemas, zod -> OpenAPI
     types/                   # AuthenticatedUser, envelopes, ProjectAccess
     utils/                   # audit log, project access, slug, pagination
@@ -118,12 +118,11 @@ src/
     companies/               # workspace CRUD + members
     invitations/             # invite / preview / accept / revoke
     projects/                # projects + project members
-    tasks/                   # tasks + lifecycle
     media/                   # reserve/link/read/release/usage + sweeper
     audit/                   # company audit trail
 ```
 
-Feature modules never import each other for infrastructure. `PrismaModule` and `StorageQuotaModule` are `@Global()`, so `PrismaService`, `PermissionService`, `WorkspaceService` and `StorageQuotaService` are injectable everywhere.
+Feature modules never import each other for infrastructure. `PrismaModule`, `StorageModule` and `StorageQuotaModule` are `@Global()`, so `PrismaService`, `PermissionService`, `WorkspaceService`, `StorageService` (Cloudinary or S3) and `StorageQuotaService` are injectable everywhere.
 
 ---
 
@@ -138,7 +137,7 @@ Every successful response is wrapped by `TransformInterceptor`:
 Every failure is normalized by `AllExceptionsFilter`:
 
 ```json
-{ "success": false, "error": { "code": "INVALID_TRANSITION", "message": "Cannot move a task from open to resolved" } }
+{ "success": false, "error": { "code": "INVALID_INVITATION_ROLE", "message": "A project invitation role must be one of: manager, member, viewer" } }
 ```
 
 - Plain arrays pass through as `data`.
@@ -187,7 +186,7 @@ Outside production, `register`, `forgot-password`, `resend-verification` and inv
 
 ## Authorization
 
-A permission is `entity.action` (`task.create`, `project_member.update`, …) or a special permission (`audit.read`, `company.manage`, `invitation.revoke`). The matrix lives in `src/common/constants/rbac.ts`.
+A permission is `entity.action` (`asset.create`, `project_member.update`, …) or a special permission (`audit.read`, `company.manage`, `invitation.revoke`). The matrix lives in `src/common/constants/rbac.ts`.
 
 Two independent axes:
 
@@ -215,7 +214,7 @@ const access = await assertProjectAccess(prisma, userId, projectId, 'member');
 if (!access.elevated) throw new ForbiddenException(...);
 ```
 
-`assertProjectAccess` returns the effective role, `elevated` (owner/manager, or company owner/admin) and `moderator` (owner, or company owner/admin). On a company project any company member can read it (a `project_members` row refines the role); on a personal project the creator owns it and collaborators are added through `project_members`.
+`assertProjectAccess` returns the effective role and `elevated` (owner/manager, or company owner/admin). On a company project any company member can read it (a `project_members` row refines the role); on a personal project the creator owns it and collaborators are added through `project_members`.
 
 `owner` is never grantable through the API: member role DTOs exclude it and a company owner cannot be removed or demoted.
 
@@ -230,7 +229,6 @@ if (!access.elevated) throw new ForbiddenException(...);
 | Companies | `POST/GET /companies`, `GET/PATCH/DELETE /companies/:companyId`, `GET /companies/:companyId/me`, `GET /companies/:companyId/members`, `PATCH/DELETE /companies/:companyId/members/:userId` |
 | Invitations | `POST /invitations`, `GET /invitations?companyId=|projectId=`, `GET /invitations/:token/preview`, `POST /invitations/:token/accept`, `POST /invitations/:id/resend`, `DELETE /invitations/:id` |
 | Projects | `POST/GET /projects`, `GET/PATCH/DELETE /projects/:projectId`, `GET/POST /projects/:projectId/members`, `PATCH/DELETE /projects/:projectId/members/:userId` |
-| Tasks | `POST/GET /projects/:projectId/tasks`, `GET/PATCH/DELETE /tasks/:id` |
 | Media | `POST /media/reserve`, `POST /media/:assetId/link`, `GET /media/:assetId/url`, `GET /media/:assetId/raw`, `DELETE /media/:assetId`, `GET /media/usage`, `GET /media?refType=&refId=` |
 | Audit | `GET /audit/trail`, `GET /audit/trail/:entityType/:entityId` |
 | Health | `GET /health`, `GET /health/live`, `GET /health/ready` |
@@ -239,54 +237,100 @@ Full request/response schemas and error codes: **`/docs`**.
 
 ---
 
-## Uploads (Cloudinary)
+## Uploads (Cloudinary or S3)
 
-Files go **browser → Cloudinary directly**; the API never buffers them. Two steps:
+Files go **browser → storage directly**; the API never buffers them. Both providers share one asset registry and one identity rule. Pick one with `STORAGE_PROVIDER=cloudinary|s3` (when unset, a configured Cloudinary wins, then S3).
 
-**1. Reserve** — the server mints the identity and signs the upload:
+### The flow (three steps)
+
+**1. Reserve** — the server mints the identity and returns a signed upload target:
 
 ```http
 POST /media/reserve
 Authorization: Bearer <token>
 
 { "kind": "attachment", "mime": "image/png", "sizeBytes": 48213,
-  "originalName": "screenshot.png", "projectId": "<uuid>", "refType": "task", "refId": "<taskId>" }
+  "originalName": "screenshot.png", "projectId": "<uuid>", "refType": "project", "refId": "<uuid>" }
 ```
+
+**Cloudinary** returns `method: "POST"` + multipart fields:
 
 ```json
 {
   "success": true,
   "data": {
     "assetId": "…",
+    "provider": "cloudinary",
     "uploadUrl": "https://api.cloudinary.com/v1_1/<cloud>/image/upload",
     "method": "POST",
-    "formParams": { "cloud_name": "…", "api_key": "…", "timestamp": "…", "signature": "…", "type": "authenticated", "public_id": "assets/ab/…" }
+    "formParams": { "cloud_name": "…", "api_key": "…", "timestamp": "…", "signature": "…", "type": "authenticated", "public_id": "assets/ab/…" },
+    "headers": {}
   }
 }
 ```
 
-**2. Upload** — POST `multipart/form-data` to `uploadUrl` with the file under `file` and every `formParams` field.
+POST `multipart/form-data` to `uploadUrl` with the file under `file` and every `formParams` field.
 
-**3. Link** — verify and activate:
+**S3** returns `method: "PUT"` + headers:
+
+```json
+{
+  "success": true,
+  "data": {
+    "assetId": "…",
+    "provider": "s3",
+    "uploadUrl": "https://<bucket>.s3.<region>.amazonaws.com/assets/ab/…?X-Amz-Signature=…",
+    "method": "PUT",
+    "formParams": {},
+    "headers": { "Content-Type": "image/png" }
+  }
+}
+```
+
+`PUT` the raw file bytes to `uploadUrl` with the returned `headers` (the Content-Type is part of the signature) — a normal `fetch(uploadUrl, { method: 'PUT', headers, body: file })`. No multipart wrapper.
+
+**2. Link** — verify and activate:
 
 ```http
 POST /media/<assetId>/link
 { "mime": "image/png", "sizeBytes": 48213 }
 ```
 
-Linking asks the Cloudinary Admin API for the authoritative bytes and promotes `pending → active`. A missing upload is `400 ASSET_UPLOAD_NOT_FOUND`; a storage fault is `503 ASSET_VERIFY_UNAVAILABLE` (retry) — never conflated. Re-linking an active asset is idempotent.
+Linking asks the provider for the authoritative bytes (Cloudinary Admin API / S3 `HeadObject`) and promotes `pending → active`. A missing upload is `400 ASSET_UPLOAD_NOT_FOUND`; a storage fault is `503 ASSET_VERIFY_UNAVAILABLE` (retry) — never conflated. Re-linking an active asset is idempotent.
+
+### S3 setup
+
+```bash
+STORAGE_PROVIDER="s3"
+S3_REGION="us-east-1"
+S3_BUCKET="my-app-uploads"
+S3_ACCESS_KEY_ID="…"
+S3_SECRET_ACCESS_KEY="…"
+# Optional:
+# S3_ENDPOINT="https://<account>.r2.cloudflarestorage.com"   # R2 / MinIO / B2 (path-style auto)
+# S3_FORCE_PATH_STYLE="true"
+# S3_PUBLIC_BASE_URL="https://cdn.example.com"               # only for delivery=upload
+```
+
+- Keep the bucket **private** and block public access. Reads are presigned GETs; `STORAGE_READ_URL_TTL_SECONDS` (default 1h) controls their life.
+- Add a bucket **CORS** rule so browsers can PUT directly:
+  ```json
+  [{ "AllowedOrigins": ["http://localhost:3000"], "AllowedMethods": ["PUT", "GET"], "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3000 }]
+  ```
+- Credentials may be omitted when the process runs with an IAM role / instance profile.
+- Cloudflare R2 and MinIO work through `S3_ENDPOINT`; path-style addressing is enabled automatically when an endpoint is set.
+- Every asset remembers its provider (`Asset.provider`), so switching `STORAGE_PROVIDER` keeps old files readable/deletable. Keep the previous provider's credentials while those files exist.
 
 ### Rules that keep uploads correct
 
-- **The public id is a pure function of `(namespace, assetId, resourceType, extension)`.** Nothing a client sends changes it, so reserve/verify/read/destroy cannot disagree.
-- **Never send Cloudinary `folder`**: Cloudinary prepends it to `public_id`, which stores the file at `folder/public_id` while the registry verifies `public_id`. The full path lives in `public_id` only.
-- **Never post to `/auto/upload`**: the path segment decides the resource type. Cloudinary classifies a PDF as an image under `auto`, while the registry derives `raw` — every PDF upload would fail verification.
-- **Private by default** (`authenticated` delivery). URLs are minted per request by `GET /media/:assetId/url`; an authenticated Cloudinary signature has no expiry, so a URL is never stored.
+- **The key is a pure function of `(namespace, assetId, resourceType, extension)`.** Nothing a client sends changes it, so reserve/verify/read/destroy cannot disagree.
+- **Private by default.** Reads always go through `GET /media/:assetId/url` (a fresh signed URL) — never store a signed URL.
 - `GET /media/:assetId/raw` 302s to a fresh signed URL for `<img>`/`<video>` tags. Put it behind an app-origin proxy that attaches the session — a media tag cannot send an Authorization header.
 - **Storage is charged to the workspace**: company plan for company files, personal plan otherwise. Usage is one SUM over `active` rows, so deleting drops it immediately.
 - The sweeper reaps expired reservations (every 15 min) and retries failed destroys. `cleanedAt` is stamped **only** on a confirmed destroy, so an outage never abandons bytes silently.
+- Cloudinary-specific: **never send `folder`** (it is prepended to `public_id`) and **never post to `/auto/upload`** (Cloudinary classifies a PDF as an image there, while the registry derives `raw`).
 
-Without Cloudinary credentials the API still boots; media endpoints answer `503 STORAGE_NOT_CONFIGURED`.
+Without provider credentials the API still boots; media endpoints answer `503 STORAGE_NOT_CONFIGURED`.
 
 ---
 
@@ -321,7 +365,7 @@ src/modules/<feature>/
 1. **DTO** — zod schema + `z.infer` type. Dates are `z.coerce.date()`.
 2. **Controller** — `@Controller`, route, `@ApiOperation` / `@ApiParam` / `@ApiQuery` / `@ApiBody` / `@ApiOkResponse` / `@errs`, `ZodValidationPipe` on body/query/params, `@Permissions` or service-level `assertProjectAccess`.
 3. **Service** — enforce access first, then write; `writeAuditLog()` after mutations.
-4. **Module** — list the controller/provider and import `MailModule`/`CloudinaryModule` only if needed. Infrastructure is global.
+4. **Module** — list the controller/provider and import `MailModule` only if the feature sends mail. Storage (`StorageService`) and quotas (`StorageQuotaService`) come from global modules.
 5. **Register** the module in `app.module.ts`.
 
 Conventions: one logical change per commit; every endpoint documented in Swagger; errors thrown with `{ code, message }`; never return secrets in a response or log.
@@ -341,7 +385,13 @@ Copy `.env.example`. The important ones:
 | `CORS_ORIGINS` | `http://localhost:3000` | CSV of allowed origins |
 | `WEB_APP_URL` | `http://localhost:3000` | Used in email links |
 | `BREVO_API_KEY` | empty | Empty = emails are logged, not sent |
-| `CLOUDINARY_*` | empty | Empty = uploads disabled |
+| `STORAGE_PROVIDER` | empty (auto) | `cloudinary` or `s3`; empty picks the configured one |
+| `CLOUDINARY_*` | empty | Cloudinary cloud name / key / secret |
+| `S3_REGION`, `S3_BUCKET` | — | S3-compatible target |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | empty | Optional with an IAM role |
+| `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` | empty, `false` | R2 / MinIO / B2 |
+| `S3_PUBLIC_BASE_URL` | empty | Only for `delivery=upload` assets |
+| `STORAGE_UPLOAD_URL_TTL_SECONDS` / `STORAGE_READ_URL_TTL_SECONDS` | `3600` / `3600` | S3 presign lifetimes |
 | `STORAGE_FREE_MB` / `STORAGE_PRO_MB` | `500` / `10240` | Plan budgets (0 or -1 = unlimited) |
 | `STORAGE_MAX_FILE_MB` | `100` | Per-file cap |
 | `AUTO_MIGRATE` | `false` | Run `migrate deploy` at boot |
@@ -356,6 +406,7 @@ Copy `.env.example`. The important ones:
 - Terminate TLS at a proxy and keep `trust proxy` at 1 hop (already set) so rate limiting sees real client IPs.
 - Run `npm run prisma:migrate` as a pre-deploy step (or set `AUTO_MIGRATE=true`).
 - `enableShutdownHooks()` is on, so Prisma disconnects on SIGTERM instead of being killed with open connections.
+- Keep the S3 bucket private; reads are presigned. Add the browser PUT CORS rule described in the uploads section.
 - The Docker image is multi-stage; the runtime stage regenerates the Prisma client for its platform.
 - `docker compose --profile api up -d` runs the API too; for local development run only the database.
 

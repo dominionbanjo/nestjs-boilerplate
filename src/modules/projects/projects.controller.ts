@@ -138,7 +138,7 @@ export class ProjectsController {
 
   @ApiOperation({
     summary: 'Delete a project',
-    description: 'Requires project manager access. Cascades to tasks, members, invitations and assets.',
+    description: 'Requires project manager access. Cascades to members, invitations and assets.',
   })
   @ApiParam({ name: 'projectId', required: true, format: 'uuid' })
   @ApiOkResponse({

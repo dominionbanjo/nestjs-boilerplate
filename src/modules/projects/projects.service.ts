@@ -99,7 +99,7 @@ export class ProjectsService {
         orderBy,
         include: {
           members: { where: { userId }, select: { role: true } },
-          _count: { select: { tasks: true, members: true } },
+          _count: { select: { members: true } },
         },
       }),
     ]);
@@ -124,7 +124,6 @@ export class ProjectsService {
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
         role,
-        taskCount: project._count.tasks,
         memberCount: project._count.members,
       };
     });
@@ -136,7 +135,7 @@ export class ProjectsService {
     const access = await assertProjectAccess(this.prisma, userId, projectId, 'viewer');
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
-      include: { _count: { select: { members: true, tasks: true } } },
+      include: { _count: { select: { members: true } } },
     });
     if (!project) {
       throw new NotFoundException({ code: 'PROJECT_NOT_FOUND', message: 'Project not found' });
@@ -147,7 +146,6 @@ export class ProjectsService {
       companyRole: access.companyRole,
       permissions: [...access.permissions],
       memberCount: project._count.members,
-      taskCount: project._count.tasks,
       _count: undefined,
     };
   }

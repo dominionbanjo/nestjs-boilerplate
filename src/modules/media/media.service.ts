@@ -8,87 +8,38 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { Asset, CompanyRole } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import {
-  CloudinaryService,
-  type DeliveryType,
-  type ResourceType,
-  resourceTypeFromMime,
-} from '../../common/cloudinary/cloudinary.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StorageQuotaService, formatBytes } from '../../common/storage/storage-quota.service';
+import { StorageService } from '../../common/storage/storage.service';
+import type {
+  DeliveryType,
+  ResourceType,
+  StorageLocation,
+  StorageProvider,
+} from '../../common/storage/storage.types';
+import { resourceTypeFromMime } from '../../common/storage/mime';
 import { writeAuditLog } from '../../common/utils/audit-log';
 import { assertProjectAccess } from '../../common/utils/project-access';
 import type { LinkAssetDto, ReserveAssetDto } from './media.dto';
-
-const MIME_EXT: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-  'image/avif': 'avif',
-  'image/svg+xml': 'svg',
-  'video/mp4': 'mp4',
-  'video/webm': 'webm',
-  'video/quicktime': 'mov',
-  'application/pdf': 'pdf',
-  'application/msword': 'doc',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-  'application/vnd.ms-excel': 'xls',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
-  'application/vnd.ms-powerpoint': 'ppt',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
-  'text/csv': 'csv',
-  'text/plain': 'txt',
-  'application/zip': 'zip',
-  'application/json': 'json',
-};
-
-/** Extension used for the storage identity (raw) and the delivery format (image/video). */
-export function extensionOf(
-  originalName?: string | null,
-  mime?: string | null,
-): string | null {
-  const fromName = originalName?.includes('.') ? originalName.split('.').pop() : null;
-  if (fromName && /^[A-Za-z0-9]{1,10}$/.test(fromName)) return fromName.toLowerCase();
-  if (mime && MIME_EXT[mime]) return MIME_EXT[mime];
-  return null;
-}
-
-/**
- * The identity rule: a public id is a PURE FUNCTION of `(namespace, assetId,
- * resource type, extension)`. Nothing a client sends can change it, so reserve,
- * verify, destroy and signed reads can never address different assets.
- *
- * `raw` carries its extension inside the id (Cloudinary has no separate format
- * component for raw); `image`/`video` keep it out and pass it as `format`.
- */
-export function storagePublicId(
-  assetId: string,
-  resourceType: ResourceType,
-  extension: string | null,
-  namespace = 'assets',
-): string {
-  const suffixed = resourceType === 'raw' && extension ? `.${extension}` : '';
-  return `${namespace}/${assetId.slice(0, 2)}/${assetId}${suffixed}`;
-}
+import { extensionOf, storagePublicId } from './media.identity';
 
 @Injectable()
 export class MediaService {
   private readonly namespace: string;
   private readonly reserveTtlMs: number;
   private readonly maxBytes: number;
+  private readonly readTtlSeconds: number;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
-    private readonly cloudinary: CloudinaryService,
+    private readonly storage: StorageService,
     private readonly quota: StorageQuotaService,
   ) {
     this.namespace = config.get<string>('STORAGE_NAMESPACE') || 'assets';
-    this.reserveTtlMs =
-      Number(config.get('STORAGE_RESERVE_TTL_MINUTES') ?? 60) * 60 * 1000;
+    this.reserveTtlMs = Number(config.get('STORAGE_RESERVE_TTL_MINUTES') ?? 60) * 60 * 1000;
     this.maxBytes = Number(config.get('STORAGE_MAX_FILE_MB') ?? 100) * 1024 * 1024;
+    this.readTtlSeconds = Number(config.get('STORAGE_READ_URL_TTL_SECONDS') ?? 3600);
   }
 
   // ------------------------------------------------------------------
@@ -96,13 +47,7 @@ export class MediaService {
   // ------------------------------------------------------------------
 
   async reserve(userId: string, dto: ReserveAssetDto) {
-    if (!this.cloudinary.configured) {
-      throw new ServiceUnavailableException({
-        code: 'STORAGE_NOT_CONFIGURED',
-        message:
-          'File storage is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET.',
-      });
-    }
+    this.storage.assertConfigured();
     if (dto.sizeBytes > this.maxBytes) {
       throw new BadRequestException({
         code: 'FILE_TOO_LARGE',
@@ -118,15 +63,20 @@ export class MediaService {
     const assetId = randomUUID();
     const publicId = storagePublicId(assetId, resourceType, extension, this.namespace);
     const deliveryType: DeliveryType = dto.delivery;
-    const location = { publicId, resourceType, deliveryType };
-    const format = resourceType === 'raw' ? null : extension;
-    const ref = this.cloudinary.buildUrl(location, format);
-
-    // Signed BEFORE the row exists: if storage is misconfigured we fail without
-    // leaving an orphan reservation behind.
-    const signed = this.cloudinary.signUpload({
+    const location: StorageLocation = {
       publicId,
-      mimeType: dto.mime,
+      resourceType,
+      deliveryType,
+      format: resourceType === 'raw' ? null : extension,
+    };
+    const ref = this.storage.buildRef(location);
+    const provider = this.storage.provider;
+
+    // Mint the upload target BEFORE the row exists: a misconfigured provider
+    // fails without leaving an orphan reservation behind.
+    const target = await this.storage.createUploadTarget({
+      key: publicId,
+      mime: dto.mime,
       deliveryType,
     });
 
@@ -135,7 +85,7 @@ export class MediaService {
         id: assetId,
         kind: dto.kind,
         ref,
-        provider: 'cloudinary',
+        provider,
         publicId,
         resourceType,
         deliveryType,
@@ -158,18 +108,17 @@ export class MediaService {
       entityType: 'asset',
       entityId: asset.id,
       action: 'reserved',
-      after: { kind: asset.kind, mime: asset.mime, sizeBytes: asset.sizeBytes },
+      after: { kind: asset.kind, mime: asset.mime, sizeBytes: asset.sizeBytes, provider },
     });
 
     return {
       assetId: asset.id,
-      uploadUrl: this.cloudinary.uploadUrlFor(resourceType),
-      method: 'POST' as const,
-      formParams: {
-        ...signed,
-        // Informational: the upload PATH decides the resource type, not this field.
-        resource_type: resourceType,
-      },
+      provider,
+      uploadUrl: target.url,
+      method: target.method,
+      // Cloudinary uses multipart form fields; S3 uses headers on a PUT.
+      formParams: target.formParams ?? {},
+      headers: target.headers ?? {},
       expiresAt: asset.expiresAt,
     };
   }
@@ -184,8 +133,7 @@ export class MediaService {
       });
     }
 
-    const location = this.location(asset);
-    const info = await this.cloudinary.resourceInfo(location);
+    const info = await this.storage.resourceInfo(this.location(asset), this.providerOf(asset));
     if (info.outcome === 'missing') {
       throw new BadRequestException({
         code: 'ASSET_UPLOAD_NOT_FOUND',
@@ -212,7 +160,7 @@ export class MediaService {
       data: {
         status: 'active',
         sizeBytes: realBytes,
-        mime: dto.mime ?? asset.mime,
+        mime: info.mime ?? dto.mime ?? asset.mime,
         verifiedAt: new Date(),
         expiresAt: null,
       },
@@ -240,13 +188,13 @@ export class MediaService {
         message: 'This asset has not finished uploading',
       });
     }
-    const location = this.location(asset);
+    const url = await this.storage.readUrl(this.location(asset), this.providerOf(asset));
     return {
       assetId: asset.id,
-      url: this.cloudinary.signedUrl(location, this.formatOf(asset)),
-      // Authenticated Cloudinary signatures have no expiry; the URL is minted
-      // per request and must never be stored.
-      expiresInSeconds: 0,
+      provider: asset.provider,
+      url,
+      // Cloudinary authenticated signatures have no expiry; S3 presigned URLs do.
+      expiresInSeconds: asset.provider === 'cloudinary' ? 0 : this.readTtlSeconds,
       mime: asset.mime,
       sizeBytes: asset.sizeBytes,
       originalName: asset.originalName,
@@ -256,8 +204,7 @@ export class MediaService {
   async release(userId: string, assetId: string) {
     const asset = await this.loadAsset(userId, assetId, 'write');
     if (asset.status === 'deleted') return { ok: true, alreadyDeleted: true };
-    const location = this.location(asset);
-    const destroyed = await this.cloudinary.destroyByPublicId(location);
+    const destroyed = await this.storage.destroy(this.location(asset), this.providerOf(asset));
     const deleted = await this.prisma.asset.update({
       where: { id: asset.id },
       data: {
@@ -317,6 +264,7 @@ export class MediaService {
       select: {
         id: true,
         kind: true,
+        provider: true,
         mime: true,
         sizeBytes: true,
         originalName: true,
@@ -353,7 +301,7 @@ export class MediaService {
   ): Promise<{ companyId: string | null; ownerUserId: string | null }> {
     if (dto.projectId) {
       const access = await assertProjectAccess(this.prisma, userId, dto.projectId, 'member');
-      await this.validateTaskRef(userId, dto, dto.projectId, access.companyId);
+      await this.validateProjectRef(userId, dto, dto.projectId, access.companyId);
       if (access.companyId) return { companyId: access.companyId, ownerUserId: null };
       const project = await this.prisma.project.findUnique({
         where: { id: dto.projectId },
@@ -378,46 +326,46 @@ export class MediaService {
           message: 'Viewers cannot upload files',
         });
       }
-      await this.validateTaskRef(userId, dto, null, dto.companyId);
+      await this.validateProjectRef(userId, dto, null, dto.companyId);
       return { companyId: dto.companyId, ownerUserId: null };
     }
-    await this.validateTaskRef(userId, dto, null, null);
+    await this.validateProjectRef(userId, dto, null, null);
     return { companyId: null, ownerUserId: userId };
   }
 
   /**
-   * A `refType: "task"` binding must point at a task the caller can reach, and
-   * (when the upload names a scope) at a task in THAT scope. Otherwise an asset
-   * could be attached to a task in another project/company by id.
+   * A `refType: "project"` binding must name a project the caller can reach and,
+   * when the upload names a scope, a project in THAT scope. Other ref types are
+   * free-form metadata.
    */
-  private async validateTaskRef(
+  private async validateProjectRef(
     userId: string,
     dto: ReserveAssetDto,
     projectId: string | null,
     companyId: string | null,
   ): Promise<void> {
-    if (dto.refType !== 'task' || !dto.refId) return;
-    const task = await this.prisma.task.findUnique({
-      where: { id: dto.refId },
-      select: { projectId: true, project: { select: { companyId: true } } },
-    });
-    if (!task) {
-      throw new BadRequestException({ code: 'REF_NOT_FOUND', message: 'The referenced task was not found' });
-    }
-    if (projectId && task.projectId !== projectId) {
+    if (dto.refType !== 'project' || !dto.refId) return;
+    if (projectId && dto.refId !== projectId) {
       throw new BadRequestException({
         code: 'REF_NOT_IN_PROJECT',
-        message: 'That task does not belong to this project',
+        message: 'That project does not match the upload scope',
       });
     }
-    if (companyId && task.project.companyId !== companyId) {
-      throw new BadRequestException({
-        code: 'REF_NOT_IN_COMPANY',
-        message: 'That task does not belong to this company',
+    if (companyId) {
+      const project = await this.prisma.project.findUnique({
+        where: { id: dto.refId },
+        select: { companyId: true },
       });
+      if (!project || project.companyId !== companyId) {
+        throw new BadRequestException({
+          code: 'REF_NOT_IN_COMPANY',
+          message: 'That project does not belong to this company',
+        });
+      }
+      return;
     }
-    if (!projectId && !companyId) {
-      await assertProjectAccess(this.prisma, userId, task.projectId, 'member');
+    if (!projectId) {
+      await assertProjectAccess(this.prisma, userId, dto.refId, 'member');
     }
   }
 
@@ -457,7 +405,7 @@ export class MediaService {
     return asset;
   }
 
-  private location(asset: Asset) {
+  private location(asset: Asset): StorageLocation {
     if (!asset.publicId || !asset.resourceType || !asset.deliveryType) {
       throw new BadRequestException({
         code: 'ASSET_IDENTITY_MISSING',
@@ -468,11 +416,19 @@ export class MediaService {
       publicId: asset.publicId,
       resourceType: asset.resourceType as ResourceType,
       deliveryType: asset.deliveryType as DeliveryType,
+      format: this.formatOf(asset),
     };
   }
 
   private formatOf(asset: Asset): string | null {
     if (asset.resourceType === 'raw') return null;
     return extensionOf(asset.originalName, asset.mime);
+  }
+
+  /** Route reads/deletes to the provider the row was created with. */
+  private providerOf(asset: Asset): StorageProvider | undefined {
+    return asset.provider === 'cloudinary' || asset.provider === 's3'
+      ? asset.provider
+      : undefined;
   }
 }

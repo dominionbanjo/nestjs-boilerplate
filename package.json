@@ -1,7 +1,7 @@
 {
   "name": "nestjs-boilerplate",
   "version": "1.0.0",
-  "description": "Production-shaped NestJS + Prisma API boilerplate: JWT auth with refresh rotation, RBAC, invitations, projects, tasks, Cloudinary uploads, storage quotas, mail, audit logs and Swagger.",
+  "description": "Production-shaped NestJS + Prisma API boilerplate: JWT auth with refresh rotation, RBAC, invitations, projects, Cloudinary/S3 uploads, storage quotas, mail, audit logs and Swagger.",
   "author": "",
   "private": true,
   "license": "MIT",
@@ -29,6 +29,8 @@
     "db:setup": "prisma generate && prisma migrate deploy && ts-node prisma/seed.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1181.0",
+    "@aws-sdk/s3-request-presigner": "^3.1181.0",
     "@nestjs/common": "^11.2.12",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.2.12",

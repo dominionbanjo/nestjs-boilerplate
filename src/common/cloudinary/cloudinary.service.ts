@@ -1,25 +1,20 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary } from 'cloudinary';
+import type {
+  AssetLocation,
+  DeliveryType,
+  RemoteAssetInfo,
+  ResourceType,
+} from '../storage/storage.types';
 
-export type ResourceType = 'image' | 'video' | 'raw';
-export type DeliveryType = 'upload' | 'authenticated' | 'private';
-
-export interface AssetLocation {
-  publicId: string;
-  resourceType: ResourceType;
-  deliveryType: DeliveryType;
-}
-
-export type ResourceLookup = 'found' | 'missing' | 'error';
-
-export interface RemoteAssetInfo {
-  secureUrl: string | null;
-  bytes: number | null;
-  format: string | null;
-  outcome: ResourceLookup;
-  exists: boolean;
-}
+export type {
+  AssetLocation,
+  DeliveryType,
+  RemoteAssetInfo,
+  ResourceLookup,
+  ResourceType,
+} from '../storage/storage.types';
 
 export interface SignedUploadParams {
   cloud_name: string;
@@ -139,7 +134,14 @@ export class CloudinaryService {
    */
   async resourceInfo(location: AssetLocation): Promise<RemoteAssetInfo> {
     if (!this.configured) {
-      return { secureUrl: null, bytes: null, format: null, outcome: 'error', exists: false };
+      return {
+        secureUrl: null,
+        bytes: null,
+        format: null,
+        mime: null,
+        outcome: 'error',
+        exists: false,
+      };
     }
     const api = cloudinary.api as unknown as {
       resource: (
@@ -156,16 +158,31 @@ export class CloudinaryService {
         secureUrl: result?.secure_url ?? null,
         bytes: typeof result?.bytes === 'number' && result.bytes >= 0 ? result.bytes : null,
         format: result?.format ?? null,
+        mime: null,
         outcome: 'found',
         exists: true,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error ?? 'unknown');
       if (/not[\s_-]?found|404/i.test(message)) {
-        return { secureUrl: null, bytes: null, format: null, outcome: 'missing', exists: false };
+        return {
+          secureUrl: null,
+          bytes: null,
+          format: null,
+          mime: null,
+          outcome: 'missing',
+          exists: false,
+        };
       }
       console.warn(`[cloudinary] resourceInfo failed for ${location.publicId}: ${message}`);
-      return { secureUrl: null, bytes: null, format: null, outcome: 'error', exists: false };
+      return {
+        secureUrl: null,
+        bytes: null,
+        format: null,
+        mime: null,
+        outcome: 'error',
+        exists: false,
+      };
     }
   }
 
@@ -190,13 +207,6 @@ export class CloudinaryService {
       return false;
     }
   }
-}
-
-/** MIME -> Cloudinary resource_type. PDFs and office files are `raw`, never image. */
-export function resourceTypeFromMime(mime: string): ResourceType {
-  if (mime.startsWith('image/')) return 'image';
-  if (mime.startsWith('video/')) return 'video';
-  return 'raw';
 }
 
 /** Extract `{ resourceType, publicId, deliveryType, format }` from a res.cloudinary.com URL. */

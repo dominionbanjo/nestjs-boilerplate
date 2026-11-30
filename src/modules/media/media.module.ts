@@ -1,11 +1,10 @@
 import { Module } from '@nestjs/common';
-import { CloudinaryModule } from '../../common/cloudinary/cloudinary.module';
 import { MediaCleanupSweeper } from './media-cleanup.sweeper';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
 
+/** `StorageService` comes from the global StorageModule (Cloudinary or S3). */
 @Module({
-  imports: [CloudinaryModule],
   controllers: [MediaController],
   providers: [MediaService, MediaCleanupSweeper],
   exports: [MediaService],

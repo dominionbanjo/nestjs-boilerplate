@@ -6,7 +6,7 @@ import type * as z from 'zod';
  *
  * Usage:
  *   @Post()
- *   create(@Body(new ZodValidationPipe(CreateTaskSchema)) dto: TaskCreateInput) {}
+ *   create(@Body(new ZodValidationPipe(CreateProjectSchema)) dto: ProjectCreateInput) {}
  *
  * A raw string body (possible with `rawBody: true`) is JSON-parsed first.
  */

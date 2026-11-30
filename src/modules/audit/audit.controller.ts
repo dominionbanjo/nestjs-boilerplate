@@ -21,7 +21,7 @@ const entrySchema = {
     companyId: { type: 'string', format: 'uuid', nullable: true },
     projectId: { type: 'string', format: 'uuid', nullable: true },
     actorId: { type: 'string', format: 'uuid', nullable: true },
-    entityType: { type: 'string', example: 'task' },
+    entityType: { type: 'string', example: 'project' },
     entityId: { type: 'string' },
     action: { type: 'string', example: 'updated' },
     before: { type: 'object', additionalProperties: true, nullable: true },
@@ -66,7 +66,7 @@ export class AuditController {
     summary: 'Audit trail for one record',
     description: 'Requires `audit.read`. Returns the latest 100 entries for that entity.',
   })
-  @ApiParam({ name: 'entityType', required: true, example: 'task' })
+  @ApiParam({ name: 'entityType', required: true, example: 'project' })
   @ApiParam({ name: 'entityId', required: true })
   @ApiQuery({ name: 'companyId', required: true, type: String, format: 'uuid' })
   @ApiOkResponse({ description: 'Audit entries', schema: successSchema({ type: 'array', items: entrySchema }) })

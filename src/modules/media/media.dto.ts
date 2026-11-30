@@ -10,7 +10,7 @@ export const ReserveAssetSchema = z
     originalName: z.string().trim().min(1).max(255).optional(),
     companyId: z.string().uuid().optional(),
     projectId: z.string().uuid().optional(),
-    /** Optional owner binding, e.g. refType="task", refId=<taskId>. */
+    /** Optional owner binding, e.g. refType="project", refId=<projectId>. */
     refType: z.string().trim().max(40).optional(),
     refId: z.string().trim().max(100).optional(),
     /** `authenticated` (private, signed reads) by default. */

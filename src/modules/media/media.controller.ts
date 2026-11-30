@@ -32,6 +32,7 @@ const assetSchema = {
     id: { type: 'string', format: 'uuid' },
     kind: { type: 'string', example: 'attachment' },
     status: { type: 'string', enum: ['pending', 'active', 'deleted'] },
+    provider: { type: 'string', enum: ['cloudinary', 's3'] },
     mime: { type: 'string', nullable: true },
     sizeBytes: { type: 'integer', nullable: true },
     originalName: { type: 'string', nullable: true },
@@ -55,36 +56,35 @@ export class MediaController {
   @ApiOperation({
     summary: 'Reserve an upload',
     description:
-      'Mints the asset identity and returns signed direct-upload params. POST the file to `uploadUrl` as multipart/form-data with every `formParams` field (the file field is `file`), then call `/media/:assetId/link`. Files never pass through this API.',
+      'Mints the asset identity and returns a signed direct-upload target. The response says HOW to upload: Cloudinary returns `method: "POST"` with multipart `formParams`; S3 returns `method: "PUT"` with `headers` (the signed Content-Type). POST/PUT the file straight to `uploadUrl`, then call `/media/:assetId/link`. Files never pass through this API.',
   })
   @ApiBody({ schema: zodSchema(ReserveAssetSchema) })
   @ApiOkResponse({
-    description: 'Signed upload parameters',
+    description: 'Signed upload target',
     schema: successSchema({
       type: 'object',
       properties: {
         assetId: { type: 'string', format: 'uuid' },
+        provider: { type: 'string', enum: ['cloudinary', 's3'] },
         uploadUrl: { type: 'string', format: 'uri' },
-        method: { type: 'string', enum: ['POST'] },
+        method: { type: 'string', enum: ['POST', 'PUT'] },
         formParams: {
           type: 'object',
-          properties: {
-            cloud_name: { type: 'string' },
-            api_key: { type: 'string' },
-            timestamp: { type: 'string' },
-            signature: { type: 'string' },
-            type: { type: 'string' },
-            public_id: { type: 'string' },
-          },
-          required: ['cloud_name', 'api_key', 'timestamp', 'signature', 'public_id'],
+          additionalProperties: { type: 'string' },
+          description: 'Cloudinary multipart fields (empty for S3)',
+        },
+        headers: {
+          type: 'object',
+          additionalProperties: { type: 'string' },
+          description: 'Headers the upload must send (S3 PUT)',
         },
         expiresAt: { type: 'string', format: 'date-time' },
       },
-      required: ['assetId', 'uploadUrl', 'formParams'],
+      required: ['assetId', 'provider', 'uploadUrl', 'method', 'formParams', 'headers'],
     }),
   })
   @errs(
-    [400, ['VALIDATION_ERROR', 'FILE_TOO_LARGE', 'REF_NOT_FOUND', 'REF_NOT_IN_PROJECT', 'REF_NOT_IN_COMPANY']],
+    [400, ['VALIDATION_ERROR', 'FILE_TOO_LARGE', 'REF_NOT_IN_PROJECT', 'REF_NOT_IN_COMPANY']],
     [401, ['INVALID_TOKEN']],
     [403, ['COMPANY_ACCESS_DENIED', 'PROJECT_ACCESS_DENIED', 'PERMISSION_DENIED']],
     [413, ['STORAGE_LIMIT_EXCEEDED']],
@@ -128,7 +128,7 @@ export class MediaController {
   @ApiOperation({
     summary: 'Get a signed read URL',
     description:
-      'Mints a fresh signed URL for the asset. Never store the URL: an authenticated Cloudinary signature has no expiry, so it is minted per request.',
+      'Mints a fresh read URL for the asset. Never store it: Cloudinary authenticated signatures do not expire (`expiresInSeconds: 0`); S3 returns a presigned URL whose lifetime is reported.',
   })
   @ApiParam({ name: 'assetId', required: true, format: 'uuid' })
   @ApiOkResponse({
@@ -137,13 +137,14 @@ export class MediaController {
       type: 'object',
       properties: {
         assetId: { type: 'string', format: 'uuid' },
+        provider: { type: 'string', enum: ['cloudinary', 's3'] },
         url: { type: 'string', format: 'uri' },
-        expiresInSeconds: { type: 'integer', example: 0 },
+        expiresInSeconds: { type: 'integer', example: 3600 },
         mime: { type: 'string', nullable: true },
         sizeBytes: { type: 'integer', nullable: true },
         originalName: { type: 'string', nullable: true },
       },
-      required: ['assetId', 'url', 'expiresInSeconds'],
+      required: ['assetId', 'provider', 'url', 'expiresInSeconds'],
     }),
   })
   @errs(
@@ -242,9 +243,9 @@ export class MediaController {
 
   @ApiOperation({
     summary: 'List assets attached to a record',
-    description: 'Active assets bound by `refType`/`refId` (e.g. refType=task, refId=<taskId>).',
+    description: 'Active assets bound by `refType`/`refId` (e.g. refType=project, refId=<projectId>).',
   })
-  @ApiQuery({ name: 'refType', required: true, type: String, example: 'task' })
+  @ApiQuery({ name: 'refType', required: true, type: String, example: 'project' })
   @ApiQuery({ name: 'refId', required: true, type: String, example: 'b3f1…' })
   @ApiOkResponse({ description: 'Assets', schema: successSchema({ type: 'array', items: assetSchema }) })
   @errs([400, ['VALIDATION_ERROR']], [401, ['INVALID_TOKEN']], [500, INTERNAL_ERROR_CODES])

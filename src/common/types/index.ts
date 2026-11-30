@@ -50,7 +50,5 @@ export interface ProjectAccess {
   companyRole: CompanyRole | null;
   /** owner/manager or company owner/admin: may manage project settings. */
   elevated: boolean;
-  /** owner or company owner/admin: may delete other people's content. */
-  moderator: boolean;
   permissions: ReadonlySet<string>;
 }

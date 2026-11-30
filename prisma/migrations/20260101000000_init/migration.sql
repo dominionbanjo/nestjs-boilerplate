@@ -11,12 +11,6 @@ CREATE TYPE "CompanyRole" AS ENUM ('owner', 'admin', 'member', 'viewer');
 CREATE TYPE "ProjectRole" AS ENUM ('owner', 'manager', 'member', 'viewer');
 
 -- CreateEnum
-CREATE TYPE "TaskStatus" AS ENUM ('open', 'in_progress', 'in_review', 'resolved', 'closed');
-
--- CreateEnum
-CREATE TYPE "TaskPriority" AS ENUM ('low', 'medium', 'high', 'urgent');
-
--- CreateEnum
 CREATE TYPE "InvitationStatus" AS ENUM ('pending', 'accepted', 'revoked', 'expired');
 
 -- CreateEnum
@@ -160,24 +154,6 @@ CREATE TABLE "project_members" (
 );
 
 -- CreateTable
-CREATE TABLE "tasks" (
-    "id" TEXT NOT NULL,
-    "projectId" TEXT NOT NULL,
-    "title" TEXT NOT NULL,
-    "description" TEXT,
-    "status" "TaskStatus" NOT NULL DEFAULT 'open',
-    "priority" "TaskPriority" NOT NULL DEFAULT 'medium',
-    "assigneeId" TEXT,
-    "createdBy" TEXT,
-    "dueDate" TIMESTAMP(3),
-    "resolvedAt" TIMESTAMP(3),
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
-
-    CONSTRAINT "tasks_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
 CREATE TABLE "assets" (
     "id" TEXT NOT NULL,
     "kind" TEXT NOT NULL,
@@ -299,18 +275,6 @@ CREATE INDEX "project_members_userId_idx" ON "project_members"("userId");
 CREATE UNIQUE INDEX "project_members_projectId_userId_key" ON "project_members"("projectId", "userId");
 
 -- CreateIndex
-CREATE INDEX "tasks_projectId_status_idx" ON "tasks"("projectId", "status");
-
--- CreateIndex
-CREATE INDEX "tasks_projectId_priority_idx" ON "tasks"("projectId", "priority");
-
--- CreateIndex
-CREATE INDEX "tasks_assigneeId_idx" ON "tasks"("assigneeId");
-
--- CreateIndex
-CREATE INDEX "tasks_createdAt_idx" ON "tasks"("createdAt");
-
--- CreateIndex
 CREATE UNIQUE INDEX "assets_ref_key" ON "assets"("ref");
 
 -- CreateIndex
@@ -375,15 +339,6 @@ ALTER TABLE "project_members" ADD CONSTRAINT "project_members_projectId_fkey" FO
 
 -- AddForeignKey
 ALTER TABLE "project_members" ADD CONSTRAINT "project_members_userId_fkey" FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "tasks" ADD CONSTRAINT "tasks_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "tasks" ADD CONSTRAINT "tasks_assigneeId_fkey" FOREIGN KEY ("assigneeId") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "tasks" ADD CONSTRAINT "tasks_createdBy_fkey" FOREIGN KEY ("createdBy") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "assets" ADD CONSTRAINT "assets_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE ON UPDATE CASCADE;

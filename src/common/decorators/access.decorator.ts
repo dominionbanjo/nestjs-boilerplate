@@ -1,8 +1,8 @@
 import { applyDecorators, SetMetadata } from '@nestjs/common';
 import type { AnyPermission } from '../constants/rbac';
 
-export const ROLES_KEY = 'ts:roles';
-export const PERMISSIONS_KEY = 'ts:permissions';
+export const ROLES_KEY = 'app:roles';
+export const PERMISSIONS_KEY = 'app:permissions';
 
 /** Require one or more COMPANY roles on a route. Usage: @Roles('owner','admin') */
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
